@@ -1,6 +1,6 @@
 # tspi-cam
 
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#acknowledgments-and-license)
 [![Status: work in progress](https://img.shields.io/badge/status-work%20in%20progress-orange.svg)](https://github.com/K12231217/tspi-cam)
 
 **A Rust reimplementation of the TspiAction handheld action camera concept, running on the LCKFB Taishan Pi (RK3566). It records video and IMU data in sync on the board; stabilisation is done offline on a PC.**
@@ -155,6 +155,7 @@ The IPC socket is local-only. If a web UI is added later, do not expose its port
 | Build, install, or roll back applications | `docs/deployment.md` (planned) |
 | Calibrate camera and IMU | `docs/calibration.md` (planned) |
 | Understand the record file format | `docs/record-format.md` (planned) |
+| Change code with an agent or run the hard gates | [`AGENTS.md`](AGENTS.md), [`docs/design/gates.md`](docs/design/gates.md) |
 
 ## Repository layout
 

@@ -84,8 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     log::info!("device lock acquired; hardware not opened yet (skeleton)");
 
-    // TODO (M1 A段 later steps): state machine + manager + IPC server +
-    // capture loop. For now the daemon parks until killed.
+    // TODO(qiyuan, M1 A段): state machine + manager + IPC server + capture loop.
     log::info!("parking (skeleton build, no recording yet)");
     loop {
         std::thread::park();

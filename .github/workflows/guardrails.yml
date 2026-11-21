@@ -1,0 +1,79 @@
+name: guardrails
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guardrails-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format and clippy
+        run: tools/check.sh
+      - name: Dependency directions
+        run: cargo xtask arch
+      - name: Feature map and design links
+        run: cargo xtask docs --check
+      - name: Host tests
+        run: cargo xtask test
+      - name: Gate selftest
+        run: cargo xtask selftest
+      - name: New comment discipline
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          cargo xtask lint --base "origin/${{ github.base_ref }}"
+
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Board target
+        run: rustup target add aarch64-unknown-linux-gnu
+      - name: Cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Firmware compiles
+        run: cargo check --workspace --target aarch64-unknown-linux-gnu
+
+  hardware-tier:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tier-B evidence
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          HIL_STATUS=$(printf '%s\n' "$PR_BODY" | sed -n 's/^[[:space:]]*HIL:[[:space:]]*\([A-Za-z_]*\).*/\1/p' | head -1)
+          HIL_EVIDENCE=$(printf '%s\n' "$PR_BODY" | sed -n 's/^[[:space:]]*HIL Evidence:[[:space:]]*//p' | head -1)
+          ARGS=()
+          if [ "$IS_DRAFT" = "true" ] || [[ "${GITHUB_HEAD_REF:-}" == hil-pending/* ]]; then
+            ARGS+=(--allow-not-run)
+          fi
+          cargo xtask hil --base "origin/${{ github.base_ref }}" \
+            --status "${HIL_STATUS:-NOT_RUN}" \
+            --evidence "$HIL_EVIDENCE" \
+            ${ARGS[@]+"${ARGS[@]}"}

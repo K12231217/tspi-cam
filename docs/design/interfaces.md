@@ -13,17 +13,19 @@ review 结论：**在第一份可运行实现之前不拆六个 crate**。边界
 |---|---|---|---|
 | `action-ipc` | lib | 线上契约：`Call`/`Event`、方法名、错误码、socket 常量、帧头、**serde 夹具测试** | serde, serde_json, semver |
 | `action-contract` | lib | 器件事实：传感器模式、NV12/stride 公式、编码器上限、IMU 寄存器；**零依赖** | 无 |
-| `action-config` | lib | 配置 schema、默认值、两层合并（`/etc` + `/var/lib`）、校验 | ipc, serde, toml, thiserror |
+| `action-config` | lib | 配置 schema、默认值、两层合并（`/etc` + `/var/lib`）、校验 | ipc, contract, serde, toml, thiserror |
 | `action-core` | lib | 采集/编码/IMU/写盘/时钟/存储/缩放，按模块划分：`capture/ encode/ imu/ record/ clock/ storage/ scale/` | ipc, contract, serde, thiserror, libc, vqf |
 | `actiond` | bin | 服务：状态机、IPC server、设备锁、事件推送 | core, ipc, config, log, env_logger |
-| `uid` | bin | UI：Xorg/egui、触摸、预览订阅 | ipc |
+| `tspi-cam-ui`（文档里的服务名 `uid`） | bin | UI：Xorg/egui、触摸、预览订阅 | ipc |
 | `actionctl` | bin | CLI：所有 `Call` 的薄客户端 | ipc, config, serde_json |
 | `actioncal` | bin | 离线标定：抢锁、采数、写 `calibration.json` | core, contract, config |
 | `xtask` | bin | 门禁与打包 | 无（只读仓库） |
+| `action-vqf` | lib (vendored) | 上游 `vqf-rs` 0.3.0 的 VQF 姿态滤波；文件保持与上游一致，clippy 全 allow | libm, micromath（仅 optional feature） |
 
 注：`action-core` 的 `libc` 是 `capture/v4l2.rs`、`imu` 的 ioctl 与 `encode/mpp.rs` 的
 `dlopen` 所需，`vqf` 是 `orientation.rs` 的姿态滤波；两者都是实现层依赖，不进 `action-contract`。
 `action-core` **不**依赖 `action-config`：配置在 `actiond` 里合并后以参数传入，core 不读文件。
+`action-config` 允许 `contract` 是为了按传感器模式/分辨率白名单校验配置；不复制常量。
 
 `action-core` 内部模块边界（禁止互相反向依赖，`xtask arch` 检查 `use`）：
 
@@ -34,6 +36,21 @@ clock ◄── capture ◄── scale ◄── encode
 storage ◄── record
 session.rs（装配层）：只有它能同时 use capture/encode/imu/record/scale
 ```
+
+内部模块允许依赖（`cargo xtask arch` 解析本表；不要只改上面的图）：
+
+| 模块 | 允许 `use crate::` |
+|---|---|
+| `types` | 无 |
+| `clock` | types |
+| `capture` | clock, types |
+| `scale` | types |
+| `encode` | capture, scale, types |
+| `imu` | clock, types |
+| `storage` | types |
+| `record` | capture, encode, scale, storage, clock, types |
+| `orientation` | types |
+| `session` | 全部 |
 
 **Host 可编译是硬要求**：所有 OS 相关代码（v4l2/MPP/spidev/DRM）放在
 `#[cfg(target_os = "linux")]` 模块里；协议、状态机、`Index` 序列化、Buffer Pool 记账、
@@ -332,12 +349,16 @@ impl Recorder {
 
 | 子命令 | 检查 | 负向验证（必须看到红） |
 |---|---|---|
-| `xtask arch` | `cargo tree` 与模块 `use` 方向；`action-contract` 零依赖；`action-ipc` 只依赖 serde | 给 `action-ipc` 加 workspace 依赖 → 红 |
-| `xtask ipc` | [ipc.md](ipc.md) §8 六条；文档 JSON 块 = 测试夹具 | 改文档示例不改测试 → 红；删 `deny_unknown_fields` → 红 |
+| `xtask arch` | 解析 [interfaces.md](interfaces.md) §1 的 crate 依赖表与内部模块方向（不依赖工作区可编译） | 给 `action-config` 加 `actiond` 依赖 → 红 |
+| `xtask ipc` | [ipc.md](ipc.md) §8 全部条目；文档 JSON 块 = 测试夹具 | 改文档示例不改测试 → 红；删 `deny_unknown_fields` → 红（**未实现，当前必红**） |
 | `xtask test` | host（WSL/x86_64）`cargo test`：状态机、协议往返、Buffer Pool 记账、Index 序列化 | 让 `return_buffer` 少调一次 → 红 |
-| `xtask docs` | 一机制一页；链接有效 | 两页重复写同一机制 → 红 |
-| `xtask smoke` | 板上：`record.status` → `record.start` 5 s → `record.stop`；核对帧数、`index.json`、退出码 | 把 `record.sock` 指到不存在路径 → `E_IPC` 而非超时 |
-| `xtask size` | 产物大小上限 | — |
+| `xtask docs` | 生成 `docs/FEATURE_MAP.md` 并 `--check`；设计页链接与索引有效 | 新增 `src/*.rs` 不重生成 map → 红 |
+| `xtask lint` | `TODO(owner, trigger):`、历史注释、新增注释白名单 | 加 `// TODO: later` → 红 |
+| `xtask hil` | Tier B 改动必须有 `HIL: PASS` + 证据；Draft/`hil-pending` 才允许 `NOT_RUN` | 改 `capture/v4l2.rs` 且 `HIL: NOT_RUN` → 红 |
+| `xtask smoke` | 板上：`record.status` → `record.start` 5 s → `record.stop`；核对帧数、`index.json`、退出码 | 把 `record.sock` 指到不存在路径 → `E_IPC` 而非超时（**未实现，当前必红**） |
+| `xtask size` | 产物大小上限 | —（**未实现，当前必红**） |
+
+门禁的 owner 页是 [gates.md](gates.md)；本表只保留接口层面的摘要。
 
 ## 9. Buffer Pool 的验收测试（host 可跑，mock 驱动）
 
