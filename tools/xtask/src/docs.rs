@@ -33,7 +33,10 @@ pub fn run(repo: &Repo, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let current = repo.read(MAP_PATH).unwrap_or_default();
+    let current = repo
+        .read(MAP_PATH)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
     if current == generated {
         println!("xtask docs: {MAP_PATH} is current and all design links resolve");
         Ok(())
