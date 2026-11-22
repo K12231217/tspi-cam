@@ -135,7 +135,9 @@ use core::{
     ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign},
 };
 
-fn flatten<const N: usize, const M: usize, const R: usize>(value: &mut [[Float; N]; M]) -> &mut [Float; R] {
+fn flatten<const N: usize, const M: usize, const R: usize>(
+    value: &mut [[Float; N]; M],
+) -> &mut [Float; R] {
     assert_eq!(N * M, R);
     // SAFETY: `[[T; N]; M]` is layout-identical to `[T; N * M]`
     unsafe { core::mem::transmute(value) }
@@ -1015,8 +1017,7 @@ impl VQF {
         self.state.acc_quat.normalize();
 
         // calculate correction angular rate to facilitate debugging
-        self.state.last_acc_corr_angular_rate =
-            math::acos(acc_earth[2]) / self.coeffs.acc_ts;
+        self.state.last_acc_corr_angular_rate = math::acos(acc_earth[2]) / self.coeffs.acc_ts;
 
         // bias estimation
         #[cfg(feature = "motion-bias-estimation")]
@@ -1203,8 +1204,7 @@ impl VQF {
 
         if self.params.mag_dist_rejection_enabled {
             self.state.mag_norm_dip[0] = Self::norm(&mag_earth);
-            self.state.mag_norm_dip[1] =
-                -math::asin(mag_earth[2] / self.state.mag_norm_dip[0]);
+            self.state.mag_norm_dip[1] = -math::asin(mag_earth[2] / self.state.mag_norm_dip[0]);
 
             if self.params.mag_current_tau > 0.0 {
                 Self::filter_vec(
@@ -1271,8 +1271,7 @@ impl VQF {
         }
 
         // calculate disagreement angle based on current magnetometer measurement
-        self.state.last_mag_dis_angle =
-            math::atan2(mag_earth[0], mag_earth[1]) - self.state.delta;
+        self.state.last_mag_dis_angle = math::atan2(mag_earth[0], mag_earth[1]) - self.state.delta;
 
         // make sure the disagreement angle is in the range [-pi, pi]
         if self.state.last_mag_dis_angle > fc::PI {
@@ -1382,10 +1381,7 @@ impl VQF {
             + math::fabs(self.state.bias_p.0[2][1])
             + math::fabs(self.state.bias_p.0[2][2]);
         let p = sum1.max(sum2).max(sum3).min(self.coeffs.bias_p0);
-        (
-            self.state.bias,
-            math::sqrt(p) * (fc::PI / 100.0 / 180.0),
-        )
+        (self.state.bias, math::sqrt(p) * (fc::PI / 100.0 / 180.0))
     }
 
     #[cfg(not(feature = "motion-bias-estimation"))]
@@ -1438,8 +1434,7 @@ impl VQF {
         [
             math::sqrt(self.state.rest_last_squared_deviations[0])
                 / (self.params.rest_th_gyr * (fc::PI / 180.0)),
-            math::sqrt(self.state.rest_last_squared_deviations[1])
-                / self.params.rest_th_acc,
+            math::sqrt(self.state.rest_last_squared_deviations[1]) / self.params.rest_th_acc,
         ]
     }
 
@@ -1914,375 +1909,379 @@ mod tests {
     mod wigwagwent_tests {
         use crate::{Params, VQF};
 
-    
         #[test]
         fn single_same_3D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             vqf.update_gyr(gyr);
-    
+
             let quat = vqf.quat_3d();
             assert!((quat.0 - 1.0).abs() < 1e-6);
             assert!((quat.1 - 0.000105).abs() < 1e-6);
             assert!((quat.2 - 0.000105).abs() < 1e-6);
             assert!((quat.3 - 0.000105).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_x_3D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.25, 0.0, 0.0];
             vqf.update_gyr(gyr);
-    
+
             let quat = vqf.quat_3d();
             assert!((quat.0 - 0.9999999).abs() < 1e-6);
             assert!((quat.1 - 0.00125).abs() < 1e-6);
             assert!((quat.2 - 0.0).abs() < 1e-6);
             assert!((quat.3 - 0.0).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_y_3D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.0, 0.25, 0.0];
             vqf.update_gyr(gyr);
-    
+
             let quat = vqf.quat_3d();
             assert!((quat.0 - 0.9999999).abs() < 1e-6);
             assert!((quat.1 - 0.0).abs() < 1e-6);
             assert!((quat.2 - 0.00125).abs() < 1e-6);
             assert!((quat.3 - 0.0).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_z_3D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.0, 0.0, 0.25];
             vqf.update_gyr(gyr);
-    
+
             let quat = vqf.quat_3d();
             assert!((quat.0 - 0.9999999).abs() < 1e-6);
             assert!((quat.1 - 0.0).abs() < 1e-6);
             assert!((quat.2 - 0.0).abs() < 1e-6);
             assert!((quat.3 - 0.00125).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_different_3D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.054, 0.012, -0.9];
             vqf.update_gyr(gyr);
-    
+
             let quat = vqf.quat_3d();
             assert!((quat.0 - 0.99999).abs() < 1e-6);
             assert!((quat.1 - 0.000269999).abs() < 1e-6);
             assert!((quat.2 - 5.99998e-5).abs() < 1e-6);
             assert!((quat.3 - -0.00449998).abs() < 1e-6);
         }
-    
+
         #[test]
         fn many_same_3D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             for _ in 0..10_000 {
                 vqf.update_gyr(gyr);
             }
-    
+
             let quat = vqf.quat_3d();
             assert!((quat.0 - -0.245327).abs() < 1e-6); //slightly different results
             assert!((quat.1 - 0.559707).abs() < 1e-6);
             assert!((quat.2 - 0.559707).abs() < 1e-6);
             assert!((quat.3 - 0.559707).abs() < 1e-6);
         }
-    
+
         #[test]
         fn many_different_3D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.054, 0.012, -0.09];
             for _ in 0..10_000 {
                 vqf.update_gyr(gyr);
             }
-    
+
             let quat = vqf.quat_3d();
             assert!((quat.0 - 0.539342).abs() < 1e-6); //slightly different results
             assert!((quat.1 - -0.430446).abs() < 1e-6);
             assert!((quat.2 - -0.0956546).abs() < 1e-6);
             assert!((quat.3 - 0.71741).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_same_6D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             vqf.update_gyr(gyr);
             vqf.update_acc(acc);
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.888074).abs() < 1e-6);
             assert!((quat.1 - 0.325117).abs() < 1e-6);
             assert!((quat.2 - -0.324998).abs() < 1e-6);
             assert!((quat.3 - 0.00016151).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_x_6D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [9.81, 0.0, 0.0];
             vqf.update(gyr, acc, None);
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.707107).abs() < 1e-6);
             assert!((quat.1 - 0.000148508).abs() < 1e-6);
             assert!((quat.2 - -0.707107).abs() < 1e-6);
             assert!((quat.3 - 0.000148508).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_y_6D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [0.0, 9.81, 0.0];
             vqf.update(gyr, acc, None);
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.707107).abs() < 1e-6);
             assert!((quat.1 - 0.707107).abs() < 1e-6);
             assert!((quat.2 - 0.000148477).abs() < 1e-6);
             assert!((quat.3 - 0.000148477).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_z_6D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [0.0, 0.0, 9.81];
             vqf.update(gyr, acc, None);
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 1.0).abs() < 1e-6);
             assert!((quat.1 - -1.72732e-20).abs() < 1e-6);
             assert!((quat.2 - -4.06576e-20).abs() < 1e-6);
             assert!((quat.3 - 0.000105).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_different_6D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [4.5, 6.7, 3.2];
             vqf.update(gyr, acc, None);
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.827216).abs() < 1e-6);
             assert!((quat.1 - 0.466506).abs() < 1e-6);
             assert!((quat.2 - -0.313187).abs() < 1e-6);
             assert!((quat.3 - 0.000168725).abs() < 1e-6);
         }
-    
+
         #[test]
         fn many_same_6D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
-    
+
             for _ in 0..10_000 {
                 vqf.update(gyr, acc, None);
             }
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.887649).abs() < 1e-6); //Look into why there is so
             assert!((quat.1 - 0.334951).abs() < 1e-6); // much difference between them
             assert!((quat.2 - -0.314853).abs() < 1e-6); // we use f32 math, they use mostly double math
             assert!((quat.3 - 0.0274545).abs() < 1e-6);
         }
-    
+
         #[test]
         fn many_different_6D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [4.5, 6.7, 3.2];
-    
+
             for _ in 0..10_000 {
                 vqf.update(gyr, acc, None);
             }
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.826852).abs() < 1e-6); //Look into why there is so
             assert!((quat.1 - 0.475521).abs() < 1e-6); // much difference between them
             assert!((quat.2 - -0.299322).abs() < 1e-6); // we use f32 math, they use mostly double math
             assert!((quat.3 - 0.0245133).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_same_9D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             let mag = [10.0, 10.0, 10.0];
             vqf.update_gyr(gyr);
             vqf.update_acc(acc);
             vqf.update_mag(mag);
-    
+
             let quat = vqf.quat_9d();
             assert!((quat.0 - 0.86428).abs() < 1e-6);
             assert!((quat.1 - 0.391089).abs() < 1e-6);
             assert!((quat.2 - -0.241608).abs() < 1e-6);
             assert!((quat.3 - 0.204195).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_x_9D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             let mag = [10.0, 0.0, 0.0];
             vqf.update(gyr, acc, Some(mag));
-    
+
             let quat = vqf.quat_9d();
             assert!((quat.0 - 0.540625).abs() < 1e-6);
             assert!((quat.1 - 0.455768).abs() < 1e-6);
             assert!((quat.2 - 0.060003).abs() < 1e-6);
             assert!((quat.3 - 0.704556).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_y_9D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             let mag = [0.0, 10.0, 0.0];
             vqf.update(gyr, acc, Some(mag));
-    
+
             let quat = vqf.quat_9d();
             assert!((quat.0 - 0.880476).abs() < 1e-6);
             assert!((quat.1 - 0.279848).abs() < 1e-6);
             assert!((quat.2 - -0.364705).abs() < 1e-6);
             assert!((quat.3 - -0.115917).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_z_9D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             let mag = [0.0, 0.0, 10.0];
             vqf.update(gyr, acc, Some(mag));
-    
+
             let quat = vqf.quat_9d();
             assert!((quat.0 - 0.339851).abs() < 1e-6);
             assert!((quat.1 - -0.17592).abs() < 1e-6);
             assert!((quat.2 - -0.424708).abs() < 1e-6);
             assert!((quat.3 - -0.820473).abs() < 1e-6);
         }
-    
+
         #[test]
         fn single_different_9D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             let mag = [3.54, 6.32, -2.34];
             vqf.update(gyr, acc, Some(mag));
-    
+
             let quat = vqf.quat_9d();
             assert!((quat.0 - 0.864117).abs() < 1e-6);
             assert!((quat.1 - 0.391281).abs() < 1e-6);
             assert!((quat.2 - -0.241297).abs() < 1e-6);
             assert!((quat.3 - 0.204882).abs() < 1e-6);
         }
-    
+
         #[test]
         fn many_same_9D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             let mag = [10.0, 10.0, 10.0];
-    
+
             for _ in 0..10_000 {
                 vqf.update(gyr, acc, Some(mag));
             }
-    
+
             let quat = vqf.quat_9d();
             assert!((quat.0 - 0.338005).abs() < 1e-6); //Look into why there is so
             assert!((quat.1 - -0.176875).abs() < 1e-6); // much difference between them
             assert!((quat.2 - -0.424311).abs() < 1e-6); // we use f32 math, they use mostly double math
             assert!((quat.3 - -0.821236).abs() < 1e-6);
         }
-    
+
         #[test]
         fn many_different_9D_quat() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.021, 0.021, 0.021];
             let acc = [5.663806, 5.663806, 5.663806];
             let mag = [3.54, 6.32, -2.34];
-    
+
             for _ in 0..10_000 {
                 vqf.update(gyr, acc, Some(mag));
             }
-    
+
             let quat = vqf.quat_9d();
             assert!((quat.0 - 0.864111).abs() < 1e-6); //Look into why there is so
             assert!((quat.1 - 0.391288).abs() < 1e-6); // much difference between them
             assert!((quat.2 - -0.241286).abs() < 1e-6); // we use f32 math, they use mostly double math
             assert!((quat.3 - 0.204906).abs() < 1e-6);
         }
-    
+
         #[test]
         fn run_vqf_cpp_example() {
             let mut vqf = VQF::new(0.01, None, None, None);
-    
+
             let gyr = [0.01745329; 3];
             let acc = [5.663806; 3];
-    
+
             for _ in 0..6000 {
                 vqf.update(gyr, acc, None);
             }
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.887781).abs() < 1e-6);
             assert!((quat.1 - 0.333302).abs() < 1e-6);
             assert!((quat.2 - -0.316598).abs() < 1e-6);
             assert!((quat.3 - 0.0228175).abs() < 1e-6);
         }
-    
+
         #[test]
         fn run_vqf_cpp_example_basic() {
-            let mut vqf = VQF::new(0.01, None, None, Some(Params {
-                rest_bias_est_enabled: false,
-                motion_bias_est_enabled: false,
-                mag_dist_rejection_enabled: false,
-                ..Default::default()
-            }));
-    
+            let mut vqf = VQF::new(
+                0.01,
+                None,
+                None,
+                Some(Params {
+                    rest_bias_est_enabled: false,
+                    motion_bias_est_enabled: false,
+                    mag_dist_rejection_enabled: false,
+                    ..Default::default()
+                }),
+            );
+
             let gyr = [0.01745329; 3];
             let acc = [5.663806; 3];
-    
+
             for _ in 0..6000 {
                 vqf.update(gyr, acc, None);
             }
-    
+
             let quat = vqf.quat_6d();
             assert!((quat.0 - 0.547223).abs() < 1e-6);
             assert!((quat.1 - 0.456312).abs() < 1e-6);
