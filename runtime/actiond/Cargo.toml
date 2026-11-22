@@ -11,11 +11,15 @@ name = "actiond"
 path = "src/main.rs"
 
 [dependencies]
+action-contract.workspace = true
 action-core.workspace = true
 action-ipc.workspace = true
 action-config.workspace = true
 env_logger.workspace = true
+libc.workspace = true
 log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
