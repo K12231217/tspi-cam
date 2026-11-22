@@ -22,7 +22,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Format and clippy
-        run: tools/check.sh
+        run: bash tools/check.sh
       - name: Dependency directions
         run: cargo xtask arch
       - name: Feature map and design links
