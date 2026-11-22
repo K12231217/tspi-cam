@@ -341,9 +341,12 @@ impl Pool {
         let mut seq = self.inner.seq.lock().expect("sequence tracker poisoned");
         if seq.seen {
             if id > seq.last + 1 {
-                self.inner
-                    .gap_frames
-                    .fetch_add(id - seq.last - 1, Ordering::Relaxed);
+                let lost = id - seq.last - 1;
+                eprintln!(
+                    "capture: sequence gap last={} id={} lost={}",
+                    seq.last, id, lost
+                );
+                self.inner.gap_frames.fetch_add(lost, Ordering::Relaxed);
             }
             seq.last = seq.last.max(id);
         } else {

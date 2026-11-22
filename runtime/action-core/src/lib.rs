@@ -8,6 +8,8 @@ pub mod clock;
 pub mod encode;
 pub mod imu;
 pub mod orientation;
+#[cfg(target_os = "linux")]
+pub mod preview;
 pub mod record;
 pub mod scale;
 pub mod session;

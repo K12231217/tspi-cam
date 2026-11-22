@@ -25,8 +25,10 @@ const CAPTURE_MPLANE: u32 = 9;
 const MEMORY_MMAP: u32 = 1;
 const FIELD_NONE: u32 = 1;
 const NV12_FOURCC: u32 = 0x3231_564E;
-/// Capacity rule: `count >= queue_depth + encoder_in_flight_max + 2` -> 8.
-const BUFFER_COUNT: u32 = 8;
+/// Capacity rule: `count >= queue_depth + encoder_in_flight_max + 2`.
+/// v1 uses 24 on this board; 8 and 12 still showed occasional driver-side
+/// sequence gaps during ten-minute soaks.
+const BUFFER_COUNT: u32 = 24;
 
 const fn ioc(direction: u64, nr: u64, size: u64) -> u64 {
     (direction << 30) | (size << 16) | (0x56 << 8) | nr

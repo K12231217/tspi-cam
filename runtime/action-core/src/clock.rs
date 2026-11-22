@@ -8,7 +8,7 @@
 //! implementation plus a controllable mock for host tests.
 
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use crate::types::{MonoTime, TsSource};
@@ -24,13 +24,10 @@ pub trait Timebase: Send + Sync {
     fn semantics(&self) -> TsSource;
 }
 
-/// Monotonic clock backed by `Instant`, offset for driver timestamps.
-/// Process-wide monotonic epoch. Every `SystemTimebase` shares it, so
-/// timestamps from different modules are comparable (per-instance `Instant`s
-/// are not).
+/// Fallback epoch for hosts without `CLOCK_MONOTONIC` (Windows tests).
 fn epoch() -> Instant {
-    static EPOCH: OnceLock<Instant> = OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
+    static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+    *EPOCH
 }
 
 #[derive(Debug)]
@@ -40,7 +37,31 @@ pub struct SystemTimebase {
 }
 
 impl SystemTimebase {
-    /// Monotonic "now" on the shared process epoch.
+    /// The system's `CLOCK_MONOTONIC` in nanoseconds.
+    ///
+    /// This must be the same clock domain as `v4l2_buffer.timestamp` (H13:
+    /// `V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC`), otherwise `frames.csv` and
+    /// `imu.csv` cannot be aligned. A process-relative `Instant` epoch would
+    /// put the first frame at "camera uptime" and the first IMU sample at
+    /// "process uptime" — hundreds of seconds apart on a recording that just
+    /// started.
+    #[cfg(unix)]
+    pub fn system_now() -> MonoTime {
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: `ts` is writable and CLOCK_MONOTONIC is always available.
+        let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        if rc == 0 {
+            return MonoTime(
+                (ts.tv_sec as u64)
+                    .saturating_mul(1_000_000_000)
+                    .saturating_add(ts.tv_nsec as u64),
+            );
+        }
+        MonoTime(epoch().elapsed().as_nanos() as u64)
+    }
+
+    /// Host fallback: process-relative, exactly like the old implementation.
+    #[cfg(not(unix))]
     pub fn system_now() -> MonoTime {
         MonoTime(epoch().elapsed().as_nanos() as u64)
     }
@@ -71,7 +92,7 @@ impl Default for SystemTimebase {
 
 impl Timebase for SystemTimebase {
     fn now(&self) -> MonoTime {
-        MonoTime(epoch().elapsed().as_nanos() as u64)
+        Self::system_now()
     }
 
     fn from_driver(&self, raw: i64, _src: TsSource) -> MonoTime {

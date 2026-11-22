@@ -65,10 +65,20 @@ pub struct RecordConfig {
     pub video_queue_max_frames: usize,
     #[serde(default = "default_video_queue_max_bytes_mb")]
     pub video_queue_max_bytes_mb: usize,
+    #[serde(default = "default_bitrate_kbps")]
+    pub bitrate_kbps: u32,
+    #[serde(default)]
+    pub require_mount: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PreviewConfig {
+    #[serde(default = "default_preview_device")]
+    pub device: String,
+    #[serde(default = "default_preview_width")]
+    pub width: u32,
+    #[serde(default = "default_preview_height")]
+    pub height: u32,
     #[serde(default = "default_preview_max_fps")]
     pub max_fps: u32,
 }
@@ -103,7 +113,7 @@ fn default_imu_device() -> String {
     "/dev/spidev3.0".to_string()
 }
 fn default_rate_hz() -> u32 {
-    200
+    208
 }
 fn default_max_consecutive_dropped() -> u64 {
     50
@@ -123,14 +133,26 @@ fn default_video_queue_max_frames() -> usize {
 fn default_video_queue_max_bytes_mb() -> usize {
     64
 }
+fn default_bitrate_kbps() -> u32 {
+    10_000
+}
+fn default_preview_device() -> String {
+    "/dev/video1".to_string()
+}
+fn default_preview_width() -> u32 {
+    800
+}
+fn default_preview_height() -> u32 {
+    448
+}
 fn default_preview_max_fps() -> u32 {
     10
 }
 fn default_control_socket() -> String {
-    "/run/tspi-cam/control.sock".to_string()
+    "/run/tspi-cam/record.sock".to_string()
 }
 fn default_preview_socket() -> String {
-    "/run/tspi-cam/preview.sock".to_string()
+    "/run/tspi-cam/media.sock".to_string()
 }
 fn default_log_level() -> String {
     "info".to_string()
@@ -165,6 +187,8 @@ impl Default for RecordConfig {
             storage_headroom_mb: default_headroom_mb(),
             video_queue_max_frames: default_video_queue_max_frames(),
             video_queue_max_bytes_mb: default_video_queue_max_bytes_mb(),
+            bitrate_kbps: default_bitrate_kbps(),
+            require_mount: None,
         }
     }
 }
@@ -172,6 +196,9 @@ impl Default for RecordConfig {
 impl Default for PreviewConfig {
     fn default() -> Self {
         Self {
+            device: default_preview_device(),
+            width: default_preview_width(),
+            height: default_preview_height(),
             max_fps: default_preview_max_fps(),
         }
     }
@@ -218,6 +245,11 @@ impl Config {
         if self.imu.rate_hz == 0 {
             return Err(ConfigError::Invalid(
                 "imu.rate_hz must be non-zero".to_string(),
+            ));
+        }
+        if self.preview.width == 0 || self.preview.height == 0 || self.preview.max_fps == 0 {
+            return Err(ConfigError::Invalid(
+                "preview width/height/max_fps must be non-zero".to_string(),
             ));
         }
         Ok(())

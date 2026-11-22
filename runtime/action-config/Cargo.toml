@@ -7,6 +7,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+action-contract.workspace = true
+action-ipc.workspace = true
 serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
