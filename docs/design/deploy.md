@@ -25,25 +25,31 @@ deploy/container/build.sh --example capture_probe
 
 ```text
 /opt/tspi-cam/releases/<version>/
-├── bin/{actiond,uid,actionctl,actioncal}
-├── systemd/{actiond.service,actiond.socket,uid.service}
-└── udev/70-tspi-cam.rules
+├── bin/{actiond,actionctl,tspi-cam-ui,actioncal,display-setup}
 /opt/tspi-cam/current -> releases/<version>
 
-/etc/systemd/system/actiond.socket     # 安装器写入，指向 current/bin
 /etc/systemd/system/actiond.service
-/etc/systemd/system/uid.service
-/etc/systemd/system/xorg.service        # 镜像/安装器提供（root + -ac）
+/etc/systemd/system/tspi-cam-ui.service
+/etc/systemd/system/tspi-cam-xorg.service
+/etc/systemd/system/mnt-rec.mount
+/etc/systemd/system/tspi-cam-storage.service
 /etc/systemd/system/spidev-bind.service # 镜像提供（H5：重启后 spidev 节点需要重绑）
 /etc/sysusers.d/tspi-cam.conf
 /etc/tmpfiles.d/tspi-cam.conf
 /etc/udev/rules.d/70-tspi-cam.rules
+/etc/udev/rules.d/99-waveshare-touch.rules
 /etc/tspi-cam/actiond.toml              # 基础配置；安装时存在就不覆盖
 ```
 
-- unit 文件放在 `/etc/systemd/system` 并指向 `current/bin/*`：**切换版本不需要 `daemon-reload`**。
-  若某版本必须改 unit，安装器负责写入并 reload，这一步不算回滚安全点（见 §5）。
-- 配置/数据从不进 release：`/etc/tspi-cam`、`/var/lib/tspi-cam`、`/userdata/rec`。
+- v1 不用 `actiond.socket`：`actiond` 自己 `bind()` `/run/tspi-cam/record.sock` 和 `media.sock`，
+  `RuntimeDirectory=tspi-cam` + `Group=video` 保证 `tspi-cam:video 0660`。systemd socket
+  activation 是后续可选路径（daemon 保留 `--socket/--media-socket` 手动回退）。
+- 配置/数据从不进 release：`/etc/tspi-cam`、`/var/lib/tspi-cam`、`/mnt/rec/records`。
+- 录制卡是 **外置 SD `mmcblk1p1`**，ext4 label `tspi-rec`，`mnt-rec.mount` 挂 `/mnt/rec`；
+  `tspi-cam-storage.service` 在挂载后创建 `/mnt/rec/records`（`tspi-cam:video 0775`）。
+- OV5695 3A 依赖 **RK3566 版 `camera_engine_rkaiq_rk3566.deb`**（2.0x60.1，`rkisp v21(rk356x)`）；
+  `rkaiq_3A.service` 必须 enabled+active，`actiond`/UI 都 `After=` 它。板上自带的 RK3588
+  `3.0x8.5` 包会 core dump，不能用。
 
 ## 2. 账号、组与目录
 
@@ -55,9 +61,8 @@ m tspi-cam video
 
 ```ini
 # /etc/tmpfiles.d/tspi-cam.conf
-d /run/tspi-cam 0755 root video -
+d /run/tspi-cam 0755 tspi-cam video -
 d /var/lib/tspi-cam 0755 tspi-cam video -
-d /userdata/rec 0775 tspi-cam video -
 ```
 
 安装器另外执行（**需要重新登录才生效**）：
@@ -67,51 +72,60 @@ usermod -aG video k      # actionctl/uid 连 socket、读 /dev/dri
 # usermod -aG input k    # 仅当 Xorg 改由 k 运行时才执行（当前 xorg.service 以 root 运行）
 ```
 
-- `actiond.service`：`User=tspi-cam`、`SupplementaryGroups=video`、**不设 `RuntimeDirectory=`**
-  （原因见 architecture §3：会破坏 socket 属主）。
+- `actiond.service`：`User=tspi-cam`、`Group=video`、`SupplementaryGroups=video`；
+  `RuntimeDirectory=tspi-cam`（组继承 `video`）、`StateDirectory=tspi-cam`。socket 由 daemon
+  自建，组 `video` 让 UI/CLI 连接。
 - `/var/lib/tspi-cam` 归 `tspi-cam:video **0755**`：写者全是 `tspi-cam`（actiond 写用户层与
   `device.json`，actioncal 以 `tspi-cam` 写 `calibration.json`），组只读即可；
   `device.lock` 也在这里（不是 `/run`）。
 
-## 3. systemd 单元（要点）
+## 3. systemd 单元（v1 实际）
 
 ```ini
-# actiond.socket
-[Socket]
-ListenStream=/run/tspi-cam/record.sock
-ListenStream=/run/tspi-cam/media.sock
-SocketMode=0660
-SocketUser=root
-SocketGroup=video
-DirectoryMode=0755
-
 # actiond.service
 [Service]
 User=tspi-cam
+Group=video
 SupplementaryGroups=video
-Requires=actiond.socket
-After=actiond.socket spidev-bind.service
-Wants=spidev-bind.service
-ExecStart=/opt/tspi-cam/current/bin/actiond --config /etc/tspi-cam/actiond.toml
+StateDirectory=tspi-cam
+RuntimeDirectory=tspi-cam
+ExecStart=/opt/tspi-cam/current/bin/actiond \
+  --config /etc/tspi-cam/actiond.toml \
+  --socket /run/tspi-cam/record.sock \
+  --media-socket /run/tspi-cam/media.sock \
+  --lock /var/lib/tspi-cam/device.lock
 Restart=on-failure
 RestartSec=2
+TimeoutStopSec=30
+KillMode=mixed
 ```
 
 ```ini
-# uid.service — 客户端，不是录制链路的一部分
-[Service]
-User=k
+# mnt-rec.mount
+[Mount]
+What=/dev/disk/by-label/tspi-rec
+Where=/mnt/rec
+Type=ext4
+Options=rw,noatime,nodiratime,errors=remount-ro
+
+# tspi-cam-storage.service (After=mnt-rec.mount, RequiresMountsFor=/mnt/rec)
+ExecStart=/bin/sh -c 'install -d -o tspi-cam -g video -m 0775 /mnt/rec/records'
+
+# tspi-cam-xorg.service
+ExecStart=/usr/lib/xorg/Xorg :0 -ac -nolisten tcp vt7
+
+# tspi-cam-ui.service
+User=tspi-cam
+Group=video
 Environment=DISPLAY=:0
-After=xorg.service actiond.service
-Requires=xorg.service
-Wants=actiond.service
-ExecStart=/opt/tspi-cam/current/bin/uid
-Restart=on-failure
+ExecStartPre=/opt/tspi-cam/current/bin/display-setup
+ExecStart=/opt/tspi-cam/current/bin/tspi-cam-ui
 ```
 
-- `uid` 对 `actiond` 是 `Wants=`：daemon 不在时 UI 起来显示"服务不可用"，不阻塞。
-- `xorg.service` 由镜像提供（`root`，`Xorg :0 -ac -nolisten tcp vt7`）；**以 `k` 运行未验证**，
-  不要凭想象写 `User=k`（需要 logind seat + tty 权限，见 ui.md 验收项）。
+- `actiond`/UI 都 `After=rkaiq_3A.service`；3A 不在时画面发绿，但录制链路仍能跑。
+- `display-setup` 在 Xorg 就绪后执行 `xrandr --output HDMI-1 --rotate left`，并给
+  `WaveShare WS170120` 写 `libinput Calibration Matrix 0 -1 1 1 0 0`；方向不对时改成 270° 矩阵。
+- UI 是纯 IPC 客户端，daemon 不在时显示 `SERVICE OFFLINE`，不阻塞 Xorg。
 
 ## 4. udev 规则
 
@@ -123,7 +137,13 @@ KERNEL=="media[0-9]*", SUBSYSTEM=="media", GROUP="video", MODE="0660"
 KERNEL=="card[0-9]", SUBSYSTEM=="drm", GROUP="video", MODE="0660"
 KERNEL=="renderD*", SUBSYSTEM=="drm", GROUP="video", MODE="0660"
 KERNEL=="rga", GROUP="video", MODE="0660"
+# Waveshare 3.5" 480x800 USB touch, rotated 90° with the display
+ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 -1 1 1 0 0"
 ```
+
+- 3A：安装 `camera_engine_rkaiq_rk3566.deb`（2.0x60.1，`rkisp v21(rk356x)`），
+  `systemctl enable --now rkaiq_3A.service`。板上自带的 `3.0x8.5 ... rk3588` 会 core dump。
+- 触摸方向不对时把矩阵换成 270°：`0 1 0 -1 0 1`，并同步改 `display-setup`。
 
 - 安装后：`udevadm control --reload && udevadm trigger`。
 - `spidev3.0` 只在 `spidev-bind.service` 绑定后出现，规则对"后出现"的设备同样生效；

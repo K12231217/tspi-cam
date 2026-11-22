@@ -14,11 +14,11 @@ review 结论：**在第一份可运行实现之前不拆六个 crate**。边界
 | `action-ipc` | lib | 线上契约：`Call`/`Event`、方法名、错误码、socket 常量、帧头、**serde 夹具测试** | serde, serde_json, semver |
 | `action-contract` | lib | 器件事实：传感器模式、NV12/stride 公式、编码器上限、IMU 寄存器；**零依赖** | 无 |
 | `action-config` | lib | 配置 schema、默认值、两层合并（`/etc` + `/var/lib`）、校验 | ipc, contract, serde, toml, thiserror |
-| `action-core` | lib | 采集/编码/IMU/写盘/时钟/存储/缩放，按模块划分：`capture/ encode/ imu/ record/ clock/ storage/ scale/` | ipc, contract, serde, thiserror, libc, vqf |
-| `actiond` | bin | 服务：状态机、IPC server、设备锁、事件推送 | core, ipc, config, log, env_logger |
-| `tspi-cam-ui`（文档里的服务名 `uid`） | bin | UI：Xorg/egui、触摸、预览订阅 | ipc |
+| `action-core` | lib | 采集/编码/IMU/写盘/时钟/存储/缩放/预览，按模块划分：`capture/ encode/ imu/ record/ clock/ storage/ scale/ preview/` | ipc, contract, serde, serde_json, thiserror, libc, vqf |
+| `actiond` | bin | 服务：状态机、IPC server、设备锁、事件推送 | core, ipc, config, contract, serde, serde_json, libc, log, env_logger |
+| `tspi-cam-ui`（文档里的服务名 `uid`） | bin | UI：Xorg/egui、触摸、预览订阅 | ipc, serde_json, eframe |
 | `actionctl` | bin | CLI：所有 `Call` 的薄客户端 | ipc, config, serde_json |
-| `actioncal` | bin | 离线标定：抢锁、采数、写 `calibration.json` | core, contract, config |
+| `actioncal` | bin | 离线标定：抢锁、采数、写 `calibration.json` | core, contract, config, serde_json |
 | `xtask` | bin | 门禁与打包 | 无（只读仓库） |
 | `action-vqf` | lib (vendored) | 上游 `vqf-rs` 0.3.0 的 VQF 姿态滤波；文件保持与上游一致，clippy 全 allow | libm, micromath（仅 optional feature） |
 
@@ -49,6 +49,7 @@ session.rs（装配层）：只有它能同时 use capture/encode/imu/record/sca
 | `imu` | clock, types |
 | `storage` | types |
 | `record` | capture, encode, scale, storage, clock, types |
+| `preview` | capture, types |
 | `orientation` | types |
 | `session` | 全部 |
 
@@ -205,9 +206,10 @@ pub trait FrameSource: Send {
 - **`stop()` 不改内存生命周期**：只 STREAMOFF。`munmap` / `REQBUFS(0)` / `close` 只发生在
   `PoolInner::drop`。`stop()` 之后 `next_frame` 返回 `Err(CaptureError::Stopped)`（不是 `Ok(None)`）；
   此时已发出的 lease 仍可读，`Drop` 里的 QBUF 允许返回 `ENODEV/EBADF`，计入 `return_errors`。
-- **容量不变式**：`count >= queue_depth + encoder_in_flight_max + 2`。本板 `count=8`，因此
-  **`queue_depth ≤ 4`（≈133 ms @30 fps）**，不是 8。池里 8 个 buffer 被应用全持有时驱动没有可写
-  buffer，采集会被消费者节流——表现为 fps 抖动而不是 `dropped++`，这正是必须留余量的原因。
+- **容量不变式**：`count >= queue_depth + encoder_in_flight_max + 2`。本板 v1 用 **`count=24`**：
+  10 分钟 soak 在 `count=8` 时出现 28 个驱动侧 `sequence` 缺口，`count=12` 仍有 1 个；
+  把 IMU 写盘移出 `Recorder` 锁并改成独立 writer 后，`count=24` 的 10 分钟记录
+  （`rec-20261122-145108-2eb1`）`gap_frames=0`。`queue_depth` 仍按 4（≈133 ms @30 fps）。
 - **`dropped` 有两个来源，分开计数**：`gap_frames`（`sequence` 缺口，驱动侧丢）与
   `queue_dropped`（应用侧溢出）。`record.status`/`record.progress`/`index.json` 都按
   `{gap_frames,queue_dropped}` 分别上报，不允许合并成一个数；`record.event` 只报事件本身。
@@ -290,20 +292,27 @@ review 指出的缺口：5MP 传感器输入与 1080p 输出之间没有写明�
 
 | 名称 | 取值 | 谁决定 | 说明 |
 |---|---|---|---|
-| `sensor.geom` | 2592×1944 @30 | 驱动（唯一模式，H14） | 采集固定在此，**不尝试改传感器分辨率换帧率** |
-| `encode.geom` | 白名单 `{2592×1944, 2560×1440, 1920×1080, 1280×720}` | 配置 | 默认 1920×1080；必须满足 `fps ≤ ENC_FPS_CEIL_*` |
-| `preview.geom` | 480×800（面板原生，可 letterbox） | UI | 由预览路径产出，**不参与录制** |
+| `sensor.geom` | 2592×1944 @30 | 驱动（唯一模式，H14） | 传感器模式固定；**不尝试改传感器模式换帧率** |
+| `capture.geom` | 与 `encode.geom` 相同（v1） | `S_FMT` | v1 直接让 rkisp mainpath 输出目标尺寸；ISP 内部是裁剪还是缩放尚未定论 |
+| `encode.geom` | 白名单 `{2592×1944, 1920×1080, 1280×720, 960×540, 480×800}` | 配置 | 默认 1920×1080；v1 只校验白名单，`fps ≤ ceiling` 留到 v2 |
+| `preview.geom` | 800×448 NV12（selfpath，1:1 上屏） | UI / `preview` 模块 | 从 `/dev/video1` 直出，**不参与录制**；UI 在 800×480 横屏上 letterbox |
 
-- `encode.geom == sensor.geom`：零缩放，直通（5MP 30 fps，实测达标）。
-- 否则插入 **RGA** 缩放（`scale` 模块，硬件 ioctl 同步完成）：capture lease → RGA blit →
-  RGA 输出 buffer（第二个池）→ 编码器。RGA 完成即归还 capture lease（同步语义，安全）。
-- **RGA 吞吐尚未实测**（`UNVERIFIED`）：验收条件是**绝对量**而不是"=30"：1080p 缩放 + 编码
-  持续 `fps_actual ≥ 25` 且 `gap_frames == 0`（目标 30）。之所以不写 30：直通 5MP 实测 30.045，
-  但 1080p 带缩放后的水线比 H12 的 27.0 fps 只高不低，先按 25 设下限，实测出来再收紧。
-  达不到就退化为"录制按 sensor.geom、预览单独缩放"。
-- 预览：从 encoder 前的帧按固定比例抽帧（默认 10 fps）缩小到 480×800；**CPU 缩放实现不允许**
-  （会偷走编码预算），用 RGA 或让 MPP 直接出小图。
-- 配置校验（`action-config`）：`encode.geom` 必须在白名单、且 `fps ≤ ceiling`；否则 `E_CFG`。
+> **v1 实现（2026-11-22，已上板）**：采集节点直接 `S_FMT` 到 `encode.geom`，记录链路不经过
+> RGA；`scale` 模块留空。1080p 活跃 PTS 实测 **30.045 fps**（wall-clock 含启停 28.9），
+> 5MP 实测 **22.3 fps**（本仓 MPP 路径每帧一次 memcpy）。文档旧值 30.045 fps 是 GStreamer
+> 加 `queue` 的结果；本仓逐帧路径在 1080p 已达到同一活跃帧率，5MP 未达到。
+> 因此 v1 的默认值是 1920×1080；RGA 缩放是 v2 目标，不是当前验收条件。
+
+- `encode.geom == sensor.geom`：零缩放，MPP 直通；本仓 5MP 路径受每帧 memcpy 限制，实测 22.3 fps。
+- 否则 v1 由 ISP `S_FMT` 直接产出目标尺寸；**RGA 缩放尚未接入**。v2 才插入 RGA：
+  capture lease → RGA blit → RGA 输出 buffer（第二个池）→ 编码器。
+- **RGA 吞吐尚未实测**（`UNVERIFIED`）。v2 的验收条件是绝对量：1080p 缩放 + 编码持续
+  `fps_actual ≥ 25` 且 `gap_frames == 0`。达不到就保持 v1 的 ISP 直出路径。
+- 预览：独立打开 rkisp selfpath `/dev/video1`，`S_FMT(800×448, NV12)`，默认 10 fps；
+  **不经过 RGA、不做 CPU 缩放**。与 mainpath 1080p30 并发实测通过；UI 在 800×480 横屏上
+  以 1:1 画在 `y=16`。
+- 配置校验（`action-config`）：v1 由 `actiond` 按 `action-contract::sensor::is_supported_resolution`
+  拒绝白名单外的 `encode.geom`；`fps ≤ ceiling` 的完整校验与 `E_CFG` 在 v2 补齐。
 
 ## 6. IMU 接口
 
@@ -329,9 +338,15 @@ ODR 默认 208（配置项）；换算系数在 `action-contract`；节点权限
 
 ```rust
 pub struct RecordConfig {
-    pub dir: PathBuf,          // /userdata/rec
-    pub encode: EncoderConfig,
+    pub dir: PathBuf,          // /mnt/rec/records
+    pub codec: Codec,
+    pub geom: Geometry,
+    pub bitrate_kbps: u32,
+    pub fps: u32,
+    pub gop: u32,
     pub headroom_mb: u64,
+    /// If set, refuse to record unless this path is a mount point.
+    pub require_mount: Option<PathBuf>,
 }
 
 pub struct Recorder { /* 两个独立线程：video / imu */ }

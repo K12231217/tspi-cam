@@ -314,12 +314,14 @@ pub const API_VERSION: u32 = 1;   // 任何不兼容改动 +1
 
 | socket | 模式 | 属主 | 谁连 |
 |---|---|---|---|
-| `/run/tspi-cam/record.sock` | 0660 | `root:video` | `uid`、`actionctl`、`actioncal` |
-| `/run/tspi-cam/media.sock` | 0660 | `root:video` | `uid`（预览） |
+| `/run/tspi-cam/record.sock` | 0660 | `tspi-cam:video` | `tspi-cam-ui`、`actionctl`、`actioncal` |
+| `/run/tspi-cam/media.sock` | 0660 | `tspi-cam:video` | `tspi-cam-ui`（预览） |
 
-- **socket 由 systemd 创建**（`actiond.socket`：`SocketMode=0660`、`SocketUser=root`、
-  `SocketGroup=video`），`actiond` 以 `tspi-cam` 身份 `accept` 传入的 fd。daemon **不自建 socket、
-  不 fchown**——非 root 进程无法把属主改成 `root:video`（EPERM），这正是必须用 socket activation 的原因。
+- **v1（2026-11-22）**：`actiond` 在 `RuntimeDirectory=tspi-cam` 里自建两个 socket，进程
+  `Group=video`，所以 socket 是 `tspi-cam:video 0660`；`tspi-cam-ui` 同用户/组，`actionctl`
+  以 `tspi-cam` 或 `video` 组身份连接。
+- **后续路径**：systemd socket activation（`actiond.socket`，`root:video`）保留为可选；daemon
+  已支持 `--socket/--media-socket` 手动回退，接 fd 的 `LISTEN_FDS` 分支尚未实现。
 - `connect()` 需要写权限（unix(7)），所以 `0640` 连不上，`0660` 是下限。
 - 客户端连不上必须是 `E_IPC` + 路径 + `strerror`，不允许静默重试到超时。
 

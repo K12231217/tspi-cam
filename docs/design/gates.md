@@ -36,7 +36,7 @@ CI 与本地都跑它；"红过"因此是可重复的，而不是口头承诺。
 | Tier | 判定路径 | 合入 main 的最低证据 |
 |---|---|---|
 | A | 文档、CI、`tools/xtask`、`action-ipc`/`action-config` 的纯逻辑、`action-vqf` 算法、host 单测 | `cargo xtask test` + 板端目标 `cargo check` 绿灯；允许 `HIL: NOT_RUN` |
-| B | `runtime/action-core/src/{capture,encode,imu}/`、`clock.rs`、`session.rs`、`runtime/action-core/examples/`、`runtime/action-contract/src/*` 的器件常量、`runtime/actiond/`、`calibration/actioncal/`、`deploy/`、`config/`、`tools/hil/` | 实板证据：RTT/串口日志、示波器波形、电流采样或 `index.json`；PR 写 `HIL: PASS` + `HIL Evidence: <路径/链接>` |
+| B | `runtime/action-core/src/{capture,encode,imu,record}/`、`clock.rs`、`session.rs`、`preview.rs`、`runtime/action-core/examples/`、`runtime/action-contract/src/*` 的器件常量、`runtime/actiond/`、`runtime/ui/`、`calibration/actioncal/`、`deploy/`、`config/`、`tools/hil/` | 实板证据：RTT/串口日志、示波器波形、电流采样或 `index.json`；PR 写 `HIL: PASS` + `HIL Evidence: <路径/链接>` |
 
 无实板时只能停在 Draft PR 或 `hil-pending/*` 分支。CI 对这两种情况传 `--allow-not-run`；
 其余 `HIL: NOT_RUN` 一律阻断。门禁只验证"声明与证据字段存在"，**不验证证据本身真实**——那是

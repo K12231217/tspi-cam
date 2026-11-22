@@ -8,13 +8,13 @@
 |---|---|---|---|
 | `action-config` | `runtime/action-config` | `actiond.toml` parsing and validation. Mirrors the template in `config/actiond.toml`. See docs/architecture.md §12. | `src/lib.rs` |
 | `action-contract` | `runtime/action-contract` | Device facts, zero dependencies: what the hardware *is*, measured. | `src/encoder.rs`, `src/imu.rs`, `src/lib.rs`, `src/nv12.rs`, `src/sensor.rs`, `src/tests.rs`, `src/v4l2.rs` |
-| `action-core` | `runtime/action-core` | Hardware operations, acquisition, buffering, distribution and file writing. Owns no recording state and decides nothing about when to start or stop; the daemon (`actiond`) decides, this crate executes. See docs/architecture.md §3. | `src/capture/mod.rs`, `src/capture/pool.rs`, `src/capture/v4l2.rs`, `src/clock.rs`, `src/encode/mod.rs`, `src/encode/mpp.rs`, `src/imu/mod.rs`, `src/lib.rs`, `src/orientation.rs`, `src/record/mod.rs`, `src/scale/mod.rs`, `src/session.rs`, `src/storage/mod.rs`, `src/types.rs` |
+| `action-core` | `runtime/action-core` | Hardware operations, acquisition, buffering, distribution and file writing. Owns no recording state and decides nothing about when to start or stop; the daemon (`actiond`) decides, this crate executes. See docs/architecture.md §3. | `src/capture/mod.rs`, `src/capture/pool.rs`, `src/capture/v4l2.rs`, `src/clock.rs`, `src/encode/mod.rs`, `src/encode/mpp.rs`, `src/imu/mod.rs`, `src/lib.rs`, `src/orientation.rs`, `src/preview.rs`, `src/record/mod.rs`, `src/scale/mod.rs`, `src/session.rs`, `src/storage/mod.rs`, `src/types.rs` |
 | `action-ipc` | `runtime/action-ipc` | The one implementation of the tspi-cam IPC contract: JSON-RPC 2.0 over newline-delimited JSON, one Unix socket per service. Message types only; no sockets, no runtime, no tokio. | `src/error.rs`, `src/event.rs`, `src/lib.rs`, `src/method.rs`, `src/params.rs`, `src/results.rs`, `src/wire.rs` |
 | `action-vqf` | `runtime/action-vqf` | Vendored copy of `vqf-rs` 0.3.0 (https://github.com/vgskye/vqf-rs, https://crates.io/crates/vqf-rs), a Rust port of the VQF algorithm by Daniel Laidig and Thomas Seel (https://github.com/dlaidig/vqf, "VQF: Highly Accurate IMU Orientation Estimation with Bias Estimation and Magnetic Disturbance Rejection", Information Fusion 2023, 91, 187-204). | `src/lib.rs` |
-| `actioncal` | `calibration/actioncal` | `actioncal`: calibration tool. Takes exclusive hardware access via the same `flock()` as `actiond` (`/run/tspi-cam/device.lock`); refused while the daemon holds it. Writes `calibration.json`. Skeleton: lock attempt only; calibration routines land in M2/M3. | `src/main.rs` |
-| `actionctl` | `runtime/actionctl` | `actionctl`: thin client for `actiond`. Builds one typed `Call` per subcommand; the socket client lands together with the daemon's IPC server, so today the NDJSON line is printed instead of sent. | `src/main.rs` |
-| `actiond` | `runtime/actiond` | `actiond`: the recording daemon. Sole owner of the camera, IMU and storage; owns the recording state machine. Clients (UI, CLI) only send requests over the control socket. See docs/architecture.md §3, §7. | `src/main.rs` |
-| `tspi-cam-ui` | `runtime/ui` | Touch UI (egui). Sends requests to `actiond` over the control socket and shows preview frames from the preview socket; never touches hardware. M2: the egui app lands here. | `src/main.rs` |
+| `actioncal` | `calibration/actioncal` | `actioncal`: capture a calibration session on the board. | `src/main.rs` |
+| `actionctl` | `runtime/actionctl` | `actionctl`: thin NDJSON client for `actiond`. | `src/main.rs` |
+| `actiond` | `runtime/actiond` | `actiond`: recording daemon. Sole owner of the camera, IMU and storage. | `src/main.rs` |
+| `tspi-cam-ui` | `runtime/ui` | Touch UI: 800×480 landscape, DJI-style liveview-first layout. | `src/main.rs` |
 | `xtask` | `tools/xtask` | Gate and packaging entry point (`cargo xtask <cmd>`). | `src/arch.rs`, `src/docs.rs`, `src/hil.rs`, `src/lint.rs`, `src/main.rs`, `src/repo.rs`, `src/selftest.rs` |
 
 ## Design pages
@@ -22,8 +22,12 @@
 | page | owns | status |
 |---|---|---|
 | [architecture.md](design/architecture.md) | 服务划分、socket 拓扑、状态归属、谁在哪个组（安装/切换/udev 归 deploy.md） | 已定（2026-11-16，rev3） |
+| [calibration.md](design/calibration.md) | `actioncal` 采数、PC 求解、`calibration.json`、旋转/时偏验收 | v1（采数与求解已实现，真实棋盘 HIL 待跑） |
+| [capture-encode.md](design/capture-encode.md) | V4L2 mainpath/selfpath、3A、MPP 输入输出、录制帧率（stride 定义归 interfaces） | v1（2026-11-22，已上板） |
 | [deploy.md](design/deploy.md) | 交叉编译、安装布局、systemd 单元与切换、udev、组/账号的安装动作、回滚与验收检查表 | 已定（2026-11-16） |
 | [gates.md](design/gates.md) | `cargo xtask` 门禁：arch/docs/lint/hil/test、Tier A/B、负向验证与未实现门禁 | 已定（2026-11-21） |
 | [interfaces.md](design/interfaces.md) | crate 边界、Rust trait 签名、Buffer Pool 生命周期、**stride/vstride 定义** | 已定（2026-11-16，rev3） |
 | [ipc.md](design/ipc.md) | 线上契约：JSON-RPC 2.0 NDJSON、`Call`/`Event`、方法名、错误码、lane/版本规则、socket 权限表 | 已定（2026-11-16，rev3） |
 | [record-format.md](design/record-format.md) | `rec-*/` 布局、`IndexSummary`/`index.json` 字段、完整性判定、状态机 | 已定（2026-11-16） |
+| [timebase.md](design/timebase.md) | 五个时间点、时钟域、MIPI EOF 语义、相机-IMU 时间偏移 | v1（2026-11-22，已上板） |
+| [ui.md](design/ui.md) | 显示/触摸：Xorg 旋转、libinput 矩阵、800×480 DJI 风格 UI、预览消费 | v1（2026-11-22，已上板） |

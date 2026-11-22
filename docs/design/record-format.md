@@ -7,12 +7,20 @@
 ## 1. 目录布局
 
 ```text
-/userdata/rec/rec-20261116-141230-3f2a/
-├── video.mkv        # H.264 / H.265（MPP VEPU2 硬编）
+/mnt/rec/records/rec-20261116-141230-3f2a/
+├── video.mkv        # 正常停止后由 video.h264 无损 remux 得到
 ├── frames.csv       # frame_id,t_mono_ns
 ├── imu.csv          # t_mono_ns,gx,gy,gz,ax,ay,az   (rad/s, m/s²)
 └── index.json       # 最后写；唯一"完整"标志
 ```
+
+> v1 录制热路径写 MPP 输出的 Annex-B `video.h264`；`record.stop` 调
+> `ffmpeg -f h264 -r <fps> -i video.h264 -c copy video.mkv` 做无损封装，成功后删除 raw。
+> remux 失败时保留 `video.h264`，并写 `E_STORAGE` 到 `index.json.errors`；`complete` 仍为 true。
+> 0 帧或 0 IMU 样本则写 `E_HW` 并把 `complete` 置 false：空记录不是成功。
+> 录制目录由 `record.dir` 决定，产品配置是外置卡 `/mnt/rec/records`；`require_mount=/mnt/rec`
+> 保证卡不在时 `record.start` 返回 `E_STORAGE`，不会回退到根文件系统。
+> 校验 raw fallback 时必须显式指定 `-f h264`，否则 ffprobe 会猜错解复用器。
 
 - 目录名 = `rec-<YYYYMMDD-HHMMSS>-<4 hex>`，`<4 hex>` 是启动时随机后缀，避免同一秒两次录制冲突。
 - `rec_id` 就是目录名去掉 `rec-` 前缀之后的部分（`20261116-141230-3f2a`）；`record.get/delete` 用它。
@@ -50,7 +58,7 @@
 | `frames` / `imu_samples` | u64 | 写入成功的数量（不是要求数量） |
 | `dropped` | object | **两个来源分开**：`gap_frames`（`v4l2_buffer.sequence` 缺口，驱动侧丢）、`queue_dropped`（应用队列溢出）、`imu_dropped` |
 | `bytes` | u64 | 目录总字节数 |
-| `codec` | `"h264"`/`"h265"` | 与 `video.mkv` 一致 |
+| `codec` | `"h264"`/`"h265"` | 与 `video.mkv`（或 remux 失败时的 `video.h264`）一致 |
 | `width`/`height` | u32 | 编码分辨率（`encode.geom`，不是 sensor 分辨率） |
 | `timestamp_semantics` | `"sof"`/`"eof"`/`"dequeue"`/`"unknown"` | MIPI 驱动时间戳语义；2026-11-16 H13 实测为 **`"eof"`**（`flags=0x00002001`），未知不得猜 |
 | `clock_offset_ns` | i64? | 驱动时钟与 `CLOCK_MONOTONIC` 的偏差中值；同域时为 null |
@@ -71,9 +79,9 @@
 
 ## 4. 写出顺序与崩溃语义
 
-1. `video.mkv`、`frames.csv`、`imu.csv` 边录边写（各自独立线程/句柄）。
-2. 停止时：停生产 → Drain 队列 → `fsync` 三个文件 → 写 `index.json.tmp` → `fsync` →
-   `rename(index.json.tmp, index.json)` → `fsync` 目录。
+1. `video.h264`、`frames.csv`、`imu.csv` 边录边写（各自独立线程/句柄）。
+2. 停止时：停生产 → Drain 队列 → `fsync` 三个文件 → `ffmpeg -c copy` remux 成 `video.mkv`
+   → 写 `index.json.tmp` → `fsync` → `rename(index.json.tmp, index.json)` → `fsync` 目录。
 3. **断电/崩溃**：没有 `index.json`（或 `complete=false`）就是未完成记录，PC 端不得当完整数据用；
    `frames.csv`/`imu.csv` 里的行仍然有效，但缺少结束时间与计数，取用时以文件行数为准并标注。
 4. `record.delete` 只删完整目录（`complete=true` 或用户 `confirm` 明确接受半成品）；
@@ -102,5 +110,7 @@ idle ──record.start──▶ starting ──设备就绪──▶ recording
 1. 行数：`frames.csv` 行数 == `frames`，`imu.csv` 行数 == `imu_samples`；
 2. 单调：两列 `t_mono_ns` 各自严格递增；
 3. 首尾：`started_mono_ns <= 首行 <= 末行 <= ended_mono_ns`；
-4. 容器：`ffprobe` 能读出 `codec/width/height`，且与 `index.json` 一致；
+4. 流：优先 `ffprobe -v error -show_entries stream=codec_name,width,height video.mkv`；
+   raw fallback 用 `-f h264`。两者都必须与 `index.json` 一致；需要解码时显式指定软件解码器
+   （`ffmpeg -c:v h264 ...`），避免板端 ffmpeg 默认走 rkmpp/RGA 时刷 RGA 错误；
 5. 丢帧自洽：`gap_frames` 等于 `frames.csv` 中 `frame_id` 缺口的累计（抽样校验最近 1000 帧即可）。

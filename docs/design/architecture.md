@@ -26,13 +26,13 @@
                                  └──┬──┬──┬───┘
                    ┌───────────────┘  │  └──────────────┐
                    ▼                  ▼                 ▼
-             /dev/video0        /dev/spidev3.0    /userdata/rec/
+             /dev/video0        /dev/spidev3.0    /mnt/rec/records/
              (rkisp NV12)       (IMU660RB)        (video.mkv + csv + index.json)
 ```
 
 | 服务 | 拥有 | 监听 | 只连 |
 |---|---|---|---|
-| `actiond` | **相机、IMU、硬件编码器、录制状态机、存储保护**；`record.*` | `/run/tspi-cam/record.sock` | `/dev/video0`、`/dev/spidev3.0`、`/dev/mpp_service`、`/userdata` |
+| `actiond` | **相机、IMU、硬件编码器、录制状态机、存储保护**；`record.*` | `/run/tspi-cam/record.sock` | `/dev/video0`、`/dev/spidev3.0`、`/dev/mpp_service`、`/mnt/rec` |
 | `xorg` | **显示与输入**：HDMI 480×800@60、libinput 独占触摸 evdev；**root + `-ac`**（`k` 运行版本 UNVERIFIED） | `:0`（X socket） | `/dev/dri/card0`、`/dev/input/event*` |
 | `uid` | UI 进程：X11 客户端 + egui + libmali EGL；**不读 evdev、不碰采集设备** | 不监听（纯客户端） | `actiond`（`record.*` + `media.frame`）、`xorg`（`DISPLAY=:0`） |
 | `actionctl` | 无 | 无 | `actiond` |
@@ -59,17 +59,20 @@
 | `/var/lib/tspi-cam/calibration.json` | 每台设备一份：内参、IMU 偏置、外参、时间偏移 | `actioncal`（以 `tspi-cam` 身份运行，见 §3） | 不动；`actiond` 启动时读入 |
 | `/var/lib/tspi-cam/device.json` | 设备寿命记录：首次启动、累计录制裁数/时长、错误计数 | `actiond` | 不动 |
 | `/var/lib/tspi-cam/device.lock` | `flock` 独占锁（**不在 `/run`**：socket activation 后 `/run/tspi-cam` 归 root，`k` 建不了文件） | `actiond` 写持有；`actioncal` 以 `O_RDONLY` flock | 内核释放，**文件残留不代表被占用** |
-| `/run/tspi-cam/record.sock` | 控制/状态 socket | systemd（`actiond.socket`） | 由 socket unit 管理 |
-| `/run/tspi-cam/media.sock` | 预览帧 socket（头 + 二进制负载） | systemd（`actiond.socket`） | 由 socket unit 管理 |
-| `/userdata/rec/rec-*/` | 录制产物：`video.mkv`、`frames.csv`、`imu.csv`、`index.json` | `actiond` | 从不进升级包 |
+| `/run/tspi-cam/record.sock` | 控制/状态 socket | v1 `actiond` 自建；生产可切 systemd `actiond.socket` | 由 daemon/unit 管理 |
+| `/run/tspi-cam/media.sock` | 预览帧 socket（头 + 二进制负载） | v1 `actiond` 自建；生产可切 systemd `actiond.socket` | 由 daemon/unit 管理 |
+| `/mnt/rec/records/rec-*/` | 外置 ext4 卡上的录制产物：`video.mkv`（失败时 `video.h264`）、`frames.csv`、`imu.csv`、`index.json` | `actiond` | 从不进升级包 |
 
 目录属主/模式（由 `tmpfiles.d` 与 `StateDirectory` 固定，不靠手工 chown）：
 
 | 目录 | 属主:组 | 模式 | 理由 |
 |---|---|---|---|
-| `/run/tspi-cam` | `root:video` | 0755 | socket 由 systemd 建；`actioncal`/`uid` 能穿过目录但不需要写 |
-| `/var/lib/tspi-cam` | `tspi-cam:video` | 0755 | `actiond` 写用户层/装置记录；`actioncal` 以 `tspi-cam` 写 `calibration.json`（`tspi-cam:tspi-cam 0644`，`actiond` 以 owner 读） |
-| `/userdata/rec` | `tspi-cam:video` | 0775 | 录制目录 |
+| `/run/tspi-cam` | `tspi-cam:video` | 0755 | `RuntimeDirectory=tspi-cam`；v1 daemon 自建 socket，组 `video` 让 `actionctl`/UI 连接 |
+| `/var/lib/tspi-cam` | `tspi-cam:video` | 0755 | `actiond` 写用户层/装置记录；`actioncal` 以 `tspi-cam` 写 `calibration.json` |
+| `/mnt/rec` | `root:root` | 0755 | 外置卡 ext4 挂载点；由 `mnt-rec.mount` 创建/挂载 |
+| `/mnt/rec/records` | `tspi-cam:video` | 0775 | 录制目录；由 `tspi-cam-storage.service` 在挂载后创建 |
+
+卡不在时 `record.start` 返回 `E_STORAGE`（配置 `record.require_mount=/mnt/rec`），**不回退到根文件系统**。
 
 安装与升级的**布局、原子切换、udev、回滚检查表**归 [deploy.md](deploy.md)（README 已分配）；
 本节只保留所有权结论：release 目录在 `/opt/tspi-cam/releases/<version>`，`current` 是符号链接，
@@ -114,8 +117,12 @@ flowchart LR
 - 预览链路：`actiond` 维护"最新一帧"槽（1 帧覆盖），`media.frame` 在**独立 socket** 上以
   `JSON-RPC 头 + 二进制负载` 发出，上限 10 fps；客户端慢就丢帧，**永不反压采集**。
   （microduck 同样把原始帧从控制通道里拿出去，因为一帧 1080p NV12 有 3–7 MB。）
-- 预览格式：默认发 `NV12` 小图（由 encoder 前的 RGA/缩放产生，目标 480×800 面板），
-  不让 `uid` 自己解码 5MP。**实测：编码器 1080p36fps / 5MP 30fps；预览缩放不能抢编码器的预算。**
+- 预览源：**rkisp selfpath `/dev/video1`**，`S_FMT(800×448, NV12)`，10 fps；与 mainpath
+  `/dev/video0` 1080p30 并发实测通过（mainpath 30.05 fps）。不走 RGA、不做 CPU 缩放；
+  UI 在 800×480 横屏上以 1:1 画在 `y=16`。
+- 3A：`rkaiq_3A.service`（RK3566 版 `camera_engine_rkaiq_rk3566.deb`）必须 active；否则 OV5695
+  发绿、AE/AWB 不工作。`actiond.service`/`tspi-cam-ui.service` 都 `After=` 它。
+- **实测：编码器 1080p36fps / 5MP 30fps；预览缩放不能抢编码器的预算。**
 
 ## 5. 明确不做（Demo 边界）
 

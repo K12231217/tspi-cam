@@ -9,10 +9,10 @@
 | [ipc.md](ipc.md) | 线上契约：JSON-RPC 2.0 NDJSON、`Call`/`Event`、方法名、错误码、lane/版本规则、socket 权限表 | 已定（2026-11-16，rev3） |
 | [interfaces.md](interfaces.md) | crate 边界、Rust trait 签名、Buffer Pool 生命周期、**stride/vstride 定义** | 已定（2026-11-16，rev3） |
 | [record-format.md](record-format.md) | `rec-*/` 布局、`IndexSummary`/`index.json` 字段、完整性判定、状态机 | 已定（2026-11-16） |
-| timebase.md | 五个时间点、时钟域、MIPI 时间戳语义核查、离线对齐 | 待写 |
-| capture-encode.md | V4L2/MPP 实现细节：dmabuf 路线、线程/队列、帧率上限（stride 定义归 interfaces） | 待写（实测数据见 `../architecture.md` §16 H9–H16） |
-| ui.md | 显示/触摸：Xorg + libmali EGL + egui，预览变换与触摸映射 | 待写（决策与实测见 `../research/ui-stack-decision.md`） |
-| calibration.md | `actioncal` 与 `actiond` 的设备锁、交接流程、时间同步/空间对齐方法论 | 待写 |
+| [timebase.md](timebase.md) | 五个时间点、时钟域、MIPI EOF 语义、相机-IMU 时间偏移 | v1（2026-11-22，已上板） |
+| [capture-encode.md](capture-encode.md) | V4L2 mainpath/selfpath、3A、MPP 输入输出、录制帧率（stride 定义归 interfaces） | v1（2026-11-22，已上板） |
+| [ui.md](ui.md) | 显示/触摸：Xorg 旋转、libinput 矩阵、800×480 DJI 风格 UI、预览消费 | v1（2026-11-22，已上板） |
+| [calibration.md](calibration.md) | `actioncal` 采数、PC 求解、`calibration.json`、旋转/时偏验收 | v1（采数与求解已实现，真实棋盘 HIL 待跑） |
 | [deploy.md](deploy.md) | 交叉编译、安装布局、systemd 单元与切换、udev、组/账号的安装动作、回滚与验收检查表 | 已定（2026-11-16） |
 | [gates.md](gates.md) | `cargo xtask` 门禁：arch/docs/lint/hil/test、Tier A/B、负向验证与未实现门禁 | 已定（2026-11-21） |
 
