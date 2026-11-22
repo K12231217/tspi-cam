@@ -1,0 +1,4 @@
+# Runtime and state directories. /mnt/rec is created by the mount unit, never
+# here: an absent card must not become a directory on the root filesystem.
+d /run/tspi-cam 0755 tspi-cam video -
+d /var/lib/tspi-cam 0755 tspi-cam video -

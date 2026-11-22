@@ -1,0 +1,8 @@
+# tspi-cam hardware permissions. Group video covers camera, MPP, RGA and DRI.
+KERNEL=="spidev3.0", GROUP="video", MODE="0660"
+KERNEL=="mpp_service", GROUP="video", MODE="0660"
+SUBSYSTEM=="video4linux", GROUP="video", MODE="0660"
+KERNEL=="media[0-9]*", SUBSYSTEM=="media", GROUP="video", MODE="0660"
+KERNEL=="card[0-9]", SUBSYSTEM=="drm", GROUP="video", MODE="0660"
+KERNEL=="renderD*", SUBSYSTEM=="drm", GROUP="video", MODE="0660"
+KERNEL=="rga", GROUP="video", MODE="0660"

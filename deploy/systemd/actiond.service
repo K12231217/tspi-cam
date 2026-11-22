@@ -1,15 +1,27 @@
 [Unit]
 Description=tspi-cam recording daemon
-After=network.target local-fs.target
-Wants=local-fs.target
+After=local-fs.target mnt-rec.mount tspi-cam-storage.service rkaiq_3A.service
+Wants=mnt-rec.mount tspi-cam-storage.service rkaiq_3A.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/actiond /etc/tspi-cam/actiond.toml
-Restart=on-failure
-RestartSec=2s
+User=tspi-cam
+Group=video
+SupplementaryGroups=video
+StateDirectory=tspi-cam
+StateDirectoryMode=0755
 RuntimeDirectory=tspi-cam
 RuntimeDirectoryMode=0755
+ExecStart=/opt/tspi-cam/current/bin/actiond \
+    --config /etc/tspi-cam/actiond.toml \
+    --socket /run/tspi-cam/record.sock \
+    --media-socket /run/tspi-cam/media.sock \
+    --lock /var/lib/tspi-cam/device.lock
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+KillMode=mixed
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 StandardOutput=journal
 StandardError=journal
 

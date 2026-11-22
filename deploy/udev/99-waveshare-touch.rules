@@ -1,0 +1,4 @@
+# Waveshare 3.5" 480x800 USB touch: rotate the absolute coordinate space with
+# the display. This is the vendor matrix for 90 degrees; switch to the 270
+# matrix if the HIL rotation probe says the touch is mirrored.
+ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 -1 1 1 0 0"

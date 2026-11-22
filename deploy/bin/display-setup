@@ -1,0 +1,26 @@
+#!/bin/sh
+# Apply the panel rotation and the matching absolute-touch matrix after Xorg
+# has created its socket. Runs as tspi-cam; Xorg is started with -ac, so no
+# XAUTHORITY is needed.
+set -eu
+
+export DISPLAY=:0
+
+i=0
+while [ "$i" -lt 50 ]; do
+    if xrandr >/dev/null 2>&1; then
+        break
+    fi
+    i=$((i + 1))
+    sleep 0.2
+done
+
+xrandr --output HDMI-1 --rotate left || true
+
+if command -v xinput >/dev/null 2>&1; then
+    id=$(xinput list --id-only "WaveShare WS170120" 2>/dev/null || true)
+    if [ -n "$id" ]; then
+        xinput set-prop "$id" "libinput Calibration Matrix" \
+            0 -1 1 1 0 0 2>/dev/null || true
+    fi
+fi

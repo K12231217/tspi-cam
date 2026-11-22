@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare tspi-cam recording directory on the external card
+RequiresMountsFor=/mnt/rec
+After=mnt-rec.mount
+Before=actiond.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'install -d -o tspi-cam -g video -m 0775 /mnt/rec/records'
+
+[Install]
+WantedBy=multi-user.target

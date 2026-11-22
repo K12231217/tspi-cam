@@ -1,0 +1,12 @@
+[Unit]
+Description=External recording card (ext4, label tspi-rec)
+Before=actiond.service tspi-cam-ui.service
+
+[Mount]
+What=/dev/disk/by-label/tspi-rec
+Where=/mnt/rec
+Type=ext4
+Options=rw,noatime,nodiratime,errors=remount-ro
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Xorg for the 480x800 Waveshare panel (rotated to 800x480)
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/xorg/Xorg :0 -ac -nolisten tcp vt7
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=tspi-cam touch UI
+After=tspi-cam-xorg.service actiond.service rkaiq_3A.service
+Requires=tspi-cam-xorg.service
+Wants=actiond.service
+
+[Service]
+Type=simple
+User=tspi-cam
+Group=video
+Environment=DISPLAY=:0
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/opt/tspi-cam/current/bin/display-setup
+ExecStart=/opt/tspi-cam/current/bin/tspi-cam-ui
+Restart=on-failure
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
